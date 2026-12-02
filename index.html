@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ServerWatch — Monitoring Suhu Ruang Server</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body class="bg-slate-100 text-slate-800 font-sans min-h-screen antialiased">
+
+    <div id="login-section" class="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-slate-900 via-slate-800 to-blue-900">
+        <div class="bg-white p-8 rounded-2xl shadow-2xl max-w-md w-full border-t-4 border-blue-600">
+            <div class="text-center mb-6">
+                <div class="inline-flex items-center justify-center w-14 h-14 rounded-full bg-blue-100 text-blue-600 text-2xl mb-3">
+                    🖥️
+                </div>
+                <h1 id="auth-title" class="text-2xl font-bold text-slate-800">Akses Ruang Server</h1>
+                <p id="auth-subtitle" class="text-sm text-slate-500 mt-1">Silakan masuk untuk memantau telemetri</p>
+            </div>
+
+            <form id="auth-form" class="space-y-4">
+                <div>
+                    <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">Username</label>
+                    <input type="text" id="username" required placeholder="Masukkan username"
+                        class="w-full px-4 py-2.5 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">Password</label>
+                    <input type="password" id="password" required placeholder="Masukkan password"
+                        class="w-full px-4 py-2.5 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm">
+                </div>
+
+                <p id="auth-message" class="text-xs font-semibold hidden p-2.5 rounded-lg bg-slate-50"></p>
+
+                <button type="submit" id="auth-submit-btn"
+                    class="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 rounded-xl shadow-md transition duration-200">
+                    Masuk ke Dashboard
+                </button>
+            </form>
+
+            <div class="mt-6 text-center border-t border-slate-100 pt-4">
+                <p class="text-xs text-slate-500">
+                    <span id="toggle-text">Belum punya akun operator?</span>
+                    <button type="button" onclick="toggleAuthMode()" id="toggle-btn" class="text-blue-600 font-bold hover:underline ml-1">
+                        Daftar di sini
+                    </button>
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <div id="dashboard-section" class="hidden pb-12">
+        
+        <!-- Top Navigation Bar -->
+        <nav class="bg-slate-900 text-white shadow-lg sticky top-0 z-40">
+            <div class="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row justify-between items-center gap-3">
+                <div class="flex items-center gap-3">
+                    <span class="text-2xl">📡</span>
+                    <div>
+                        <h1 class="text-lg font-bold tracking-tight">ServerWatch IoT</h1>
+                        <p class="text-xs text-slate-400">Monitoring Suhu Ruang Server • ESP32 & MQTT</p>
+                    </div>
+                </div>
+                <div class="flex items-center gap-3">
+                    <span id="active-user-label" class="text-xs text-slate-300 hidden md:inline">Operator: -</span>
+                    <div id="status-badge" class="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                        Connecting...
+                    </div>
+                    <button onclick="logout()" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-red-600 text-slate-200 hover:text-white border border-slate-700 transition">
+                        Keluar
+                    </button>
+                </div>
+            </div>
+        </nav>
+
+        <main class="max-w-6xl mx-auto px-4 sm:px-6 mt-6 space-y-6">
+   
+            <div id="danger-banner" class="hidden bg-red-600 text-white p-4 rounded-2xl shadow-xl flex flex-col sm:flex-row justify-between items-center gap-4 animate-pulse">
+                <div class="flex items-center gap-3">
+                    <span class="text-3xl">🚨</span>
+                    <div>
+                        <h3 class="font-bold text-base">PERINGATAN KRITIS: SUHU RUANG SERVER TINGGI!</h3>
+                        <p class="text-xs text-red-100">Suhu melewati batas aman (27°C). Segera periksa sistem pendingin (AC) ruang server!</p>
+                    </div>
+                </div>
+                <button id="mute-btn" onclick="toggleMuteAlarm()" 
+                    class="bg-white text-red-600 font-bold text-xs px-4 py-2.5 rounded-xl shadow hover:bg-red-50 whitespace-nowrap transition">
+                    🔇 Matikan Suara Alarm
+                </button>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                
+                <!-- Card Suhu Utama -->
+                <div id="card-suhu" class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 transition-all">
+                    <div class="flex justify-between items-center">
+                        <h2 class="text-xs font-bold text-slate-400 uppercase tracking-wider">Suhu Ruangan</h2>
+                        <span class="text-xl">🌡️</span>
+                    </div>
+                    <div class="flex items-baseline mt-3">
+                        <span id="val-suhu" class="text-5xl font-extrabold text-slate-800">--</span>
+                        <span class="text-2xl font-semibold text-slate-400 ml-2">°C</span>
+                    </div>
+                    <p id="alert-suhu" class="mt-4 text-xs font-semibold text-slate-500">Status: Menunggu data sensor...</p>
+                </div>
+
+                <!-- Card Kelembaban Utama -->
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                    <div class="flex justify-between items-center">
+                        <h2 class="text-xs font-bold text-slate-400 uppercase tracking-wider">Kelembaban Udara</h2>
+                        <span class="text-xl">💧</span>
+                    </div>
+                    <div class="flex items-baseline mt-3">
+                        <span id="val-kelembaban" class="text-5xl font-extrabold text-blue-600">--</span>
+                        <span class="text-2xl font-semibold text-slate-400 ml-2">%</span>
+                    </div>
+                    <p class="mt-4 text-xs font-medium text-slate-500">Standar Ideal Ruang Server: 40% - 60%</p>
+                </div>
+
+                <!-- Card Ringkasan Min / Max -->
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-between">
+                    <div>
+                        <div class="flex justify-between items-center">
+                            <h2 class="text-xs font-bold text-slate-400 uppercase tracking-wider">Statistik Sesi Ini</h2>
+                            <span class="text-xl">📊</span>
+                        </div>
+                        <div class="grid grid-cols-2 gap-4 mt-4">
+                            <div class="bg-slate-50 p-3 rounded-xl border border-slate-100">
+                                <p class="text-xs text-slate-500">Suhu Terendah</p>
+                                <p id="min-suhu" class="text-xl font-bold text-emerald-600 mt-1">-- °C</p>
+                            </div>
+                            <div class="bg-slate-50 p-3 rounded-xl border border-slate-100">
+                                <p class="text-xs text-slate-500">Suhu Tertinggi</p>
+                                <p id="max-suhu" class="text-xl font-bold text-rose-600 mt-1">-- °C</p>
+                            </div>
+                        </div>
+                    </div>
+                    <p id="last-update" class="mt-4 text-xs text-slate-400">Pembaruan terakhir: -</p>
+                </div>
+
+            </div>
+
+            <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-4 gap-2">
+                    <div>
+                        <h2 class="text-base font-bold text-slate-800">Grafik Telemetri Real-Time</h2>
+                        <p class="text-xs text-slate-500">Menampilkan 15 pembacaan terakhir dari sensor DHT22</p>
+                    </div>
+                </div>
+                <div class="relative h-72 w-full">
+                    <canvas id="tempChart"></canvas>
+                </div>
+            </div>
+
+            <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-4 gap-3">
+                    <div>
+                        <h2 class="text-base font-bold text-slate-800">Log Riwayat Pembacaan</h2>
+                        <p class="text-xs text-slate-500">Catatan otomatis setiap data masuk dari broker MQTT</p>
+                    </div>
+                    <button onclick="exportToCSV()" 
+                        class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-sm transition flex items-center gap-2">
+                        <span>📥</span> Download Laporan (.CSV)
+                    </button>
+                </div>
+
+                <div class="overflow-x-auto max-h-64 overflow-y-auto border border-slate-200 rounded-xl">
+                    <table class="w-full text-left border-collapse">
+                        <thead class="bg-slate-50 sticky top-0 border-b border-slate-200 text-xs uppercase text-slate-500">
+                            <tr>
+                                <th class="py-3 px-4">Waktu</th>
+                                <th class="py-3 px-4">Suhu (°C)</th>
+                                <th class="py-3 px-4">Kelembaban (%)</th>
+                                <th class="py-3 px-4">Status Ruangan</th>
+                            </tr>
+                        </thead>
+                        <tbody id="log-table-body" class="divide-y divide-slate-100 text-sm">
+                            <tr id="empty-row">
+                                <td colspan="4" class="py-6 text-center text-slate-400 text-xs">
+                                    Belum ada data masuk. Pastikan simulasi ESP32 sudah berjalan.
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+        </main>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+</html>
